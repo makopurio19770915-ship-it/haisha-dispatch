@@ -634,6 +634,27 @@
       font-size: 13px; color: #166534; font-weight: 500; word-break: break-all;
     }
   </style>
+
+<style>
+.batch-panel {margin:12px 0 18px;padding:14px;border:1px solid #dbe4f0;border-radius:12px;background:#f7faff}
+.batch-panel[hidden]{display:none}
+.batch-toggle{display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer;margin:8px 0}
+.batch-toggle input{width:auto;margin:0}
+.batch-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;align-items:start}
+.batch-details{padding:10px 12px;background:white;border:1px solid #e2e8f0;border-radius:10px}
+@media(max-width:650px){.batch-layout{grid-template-columns:minmax(0,1fr);gap:10px}}
+.batch-header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:10px 0}
+.batch-calendar{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;max-width:410px}
+.batch-calendar .weekday{text-align:center;font-size:11px;color:#64748b}
+.batch-day{min-height:36px;border:1px solid #dce3ed;border-radius:8px;background:white;color:#344054;cursor:pointer;font:inherit;text-align:center}
+.batch-day[aria-pressed=true]{background:#3730a3;border-color:#3730a3;color:white;font-weight:bold}
+.batch-day:disabled{opacity:.45;cursor:not-allowed}
+.batch-selected{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.batch-chip{font-size:12px;padding:5px 8px;border-radius:16px;background:#e0e7ff;color:#3730a3;border:0;cursor:pointer}
+.batch-summary {font-size:12px;line-height:1.6;margin-top:10px;color:#334155}
+.batch-preview {max-height:170px;overflow:auto;font-size:12px;line-height:1.6;margin-top:8px}
+.batch-note {font-size:12px;color:#64748b}
+</style>
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 </head>
 <body>
@@ -688,6 +709,26 @@
           <div class="form-group">
             <label data-i18n="labelReturn">返車予定日時</label>
             <input type="datetime-local" id="f-return-dt" />
+          </div>
+
+          <div class="form-group full">
+            <label class="batch-toggle"><input type="checkbox" id="f-batch-mode" onchange="toggleBatchMode()" /><span data-i18n="batchToggle">複数の日付を選択して一括申請</span></label>
+            <section class="batch-panel" id="batch-request-panel" hidden>
+              <p class="batch-note" data-i18n="batchHelp">上の乗車・返車日時を共通の時間設定として、下のカレンダーで利用日を選んでください。日付ごとに個別の依頼が登録されます。</p>
+              <div class="batch-layout"><div>
+              <div class="batch-header">
+                <button class="btn btn-sm" type="button" id="batch-prev" onclick="moveBatchMonth(-1)" data-i18n="batchPrev">前月</button>
+                <strong id="batch-month"></strong>
+                <button class="btn btn-sm" type="button" id="batch-next" onclick="moveBatchMonth(1)" data-i18n="batchNext">翌月</button>
+              </div>
+              <div id="batch-calendar" class="batch-calendar" role="group" aria-label="Select dates"></div>
+              </div><div class="batch-details">
+              <div id="batch-selected" class="batch-selected"></div>
+              <div class="batch-summary" id="batch-summary" role="status" aria-live="polite"></div>
+              <div class="batch-preview" id="batch-preview"></div>
+              <button type="button" class="btn btn-sm" onclick="clearBatchDates()" data-i18n="batchClear">選択をクリア</button>
+              </div></div>
+            </section>
           </div>
           <div class="form-group">
             <label><span data-i18n="labelFrom">出発地</span> <span class="req">*</span></label>
@@ -1048,6 +1089,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js" crossorigin="anonymous"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" crossorigin="anonymous"></script>
 
+<script src="/batch-dates.js"></script>
 <script>
 // ==================== i18n ====================
 const LANGS = {
@@ -1060,6 +1102,15 @@ const LANGS = {
     tabSchedule: '📅 月間スケジュール',
 
     // Form
+    batchToggle: '複数の日付を選択して一括申請',
+    batchHelp: '上の乗車・返車日時を共通の時間設定として、下のカレンダーで利用日を選んでください。日付ごとに個別の依頼が登録されます。',
+    batchPrev: '前月', batchNext: '翌月', batchClear: '選択をクリア',
+    batchCount: n => `${n}日を選択中（最大31日）`,
+    batchSubmit: n => `${n}件の依頼を一括申請する`,
+    batchSelectError: '利用日を1〜31日選び、乗車・返車日時を確認してください。',
+    batchComplete: n => `${n}件の配車依頼を登録しました`,
+    batchCalendarLabel: '利用日の選択', batchWeekdays: ['日','月','火','水','木','金','土'],
+    batchRemove: day => `${day} の選択を解除`,
     formTitle: '配車依頼フォーム',
     labelRequester: '申請者名',
     labelPassengers: '乗車人数',
@@ -1370,6 +1421,15 @@ const LANGS = {
     btnModalCancel: 'Hủy',
 
     btnSubmitting: 'Đang gửi...',
+    batchToggle: 'Chọn nhiều ngày và gửi một lần',
+    batchHelp: 'Dùng giờ đón và trả xe ở trên làm mẫu. Chọn các ngày trên lịch. Mỗi ngày được tạo thành một yêu cầu riêng.',
+    batchPrev: 'Tháng trước', batchNext: 'Tháng sau', batchClear: 'Bỏ chọn tất cả',
+    batchCount: n => `Đã chọn ${n} ngày (tối đa 31)`,
+    batchSubmit: n => `Gửi ${n} yêu cầu cùng lúc`,
+    batchSelectError: 'Vui lòng chọn 1–31 ngày và kiểm tra giờ đón, trả xe.',
+    batchComplete: n => `Đã tạo ${n} yêu cầu xe`,
+    batchCalendarLabel: 'Chọn ngày sử dụng', batchWeekdays: ['CN','T2','T3','T4','T5','T6','T7'],
+    batchRemove: day => `Bỏ chọn ${day}`,
     confirmTitle: 'Đã gửi yêu cầu thành công',
     confirmSub: 'Người quản lý sẽ xem xét và phân công xe. Vui lòng chờ.',
     btnNewRequest: '＋ Gửi yêu cầu mới',
@@ -1465,6 +1525,8 @@ function applyLang() {
     if (id === 'panel-schedule') renderSchedule();
     renderQuickPlaces();
   }
+  renderBatchCalendar();
+  if (batchConfirmation.length && document.getElementById('submit-confirm').style.display !== 'none') renderBatchConfirmation();
 }
 
 // ==================== Excel Schedule Data ====================
@@ -2531,9 +2593,107 @@ function switchTab(name) {
   if (name === 'schedule') renderSchedule();
 }
 
+
+// ==================== Arbitrary-date batch request ====================
+const batchSelected = new Set();
+let batchMonth = null, batchRequestKey = null, batchConfirmation = [], batchBusy = false;
+function batchToday() {
+  const d=new Date();
+  return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
+}
+function dateMonth(day) { return day.slice(0,7)+'-01'; }
+function toggleBatchMode() {
+  const enabled=document.getElementById('f-batch-mode').checked;
+  document.getElementById('batch-request-panel').hidden=!enabled;
+  if (enabled && !batchMonth) {
+    const day=document.getElementById('f-pickup-dt').value.slice(0,10);
+    batchMonth=dateMonth(day || batchToday());
+    if (day) batchSelected.add(day);
+  }
+  renderBatchCalendar();
+}
+function moveBatchMonth(delta) {
+  const d=new Date(batchMonth+'T00:00:00Z'); d.setUTCMonth(d.getUTCMonth()+delta);
+  batchMonth=d.toISOString().slice(0,10); renderBatchCalendar();
+}
+function clearBatchDates() { batchSelected.clear(); renderBatchCalendar(); }
+function toggleBatchDate(day) {
+  if(batchBusy) return;
+  if(batchSelected.has(day)) batchSelected.delete(day);
+  else if(batchSelected.size < DispatchBatch.MAX_DATES) batchSelected.add(day);
+  renderBatchCalendar();
+}
+function batchOccurrences() {
+  return DispatchBatch.buildOccurrences(document.getElementById('f-pickup-dt').value,document.getElementById('f-return-dt').value,Array.from(batchSelected));
+}
+function renderBatchCalendar() {
+  const toggle=document.getElementById('f-batch-mode');
+  if (!toggle) return;
+  const submit=document.getElementById('btn-submit');
+  if (!toggle.checked) { if(!batchBusy) submit.textContent=t('btnSubmit'); return; }
+  if (!batchMonth) batchMonth=dateMonth(batchToday());
+  const first=new Date(batchMonth+'T00:00:00Z'), year=first.getUTCFullYear(), month=first.getUTCMonth();
+  document.getElementById('batch-month').textContent=currentLang==='ja' ? year+'年 '+(month+1)+'月' : 'Tháng '+(month+1)+' / '+year;
+  const calendar=document.getElementById('batch-calendar');calendar.setAttribute('aria-label',t('batchCalendarLabel'));
+  const weekdays=t('batchWeekdays').map(w=>'<span class="weekday">'+w+'</span>').join('');
+  const days=new Date(Date.UTC(year,month+1,0)).getUTCDate();
+  let grid=weekdays+'<span></span>'.repeat(first.getUTCDay());
+  for(let i=1;i<=days;i++){
+    const day=batchMonth.slice(0,8)+String(i).padStart(2,'0'), selected=batchSelected.has(day);
+    grid+='<button type="button" class="batch-day" data-date="'+day+'" aria-label="'+day+'" aria-pressed="'+selected+'" '+(!selected && batchSelected.size>=DispatchBatch.MAX_DATES || batchBusy?'disabled':'')+'>'+i+'</button>';
+  }
+  calendar.innerHTML=grid;
+  calendar.querySelectorAll('button').forEach(b=>b.onclick=()=>{const day=b.dataset.date;toggleBatchDate(day);calendar.querySelector('[data-date="'+day+'"]')?.focus();});
+  const chosen=document.getElementById('batch-selected');
+  chosen.innerHTML=[...batchSelected].sort().map(day=>'<button type="button" class="batch-chip" data-date="'+day+'" aria-label="'+escapeHtmlAttr(t('batchRemove',day))+'">'+day+' ×</button>').join('');
+  chosen.querySelectorAll('button').forEach(b=>b.onclick=()=>toggleBatchDate(b.dataset.date));
+  document.getElementById('batch-summary').textContent=t('batchCount',batchSelected.size);
+  const preview=document.getElementById('batch-preview');
+  try{
+    preview.innerHTML=batchOccurrences().map(x=>'<div>'+escapeHtmlText(x.pickupDt.replace('T',' '))+(x.returnDt?' → '+escapeHtmlText(x.returnDt.replace('T',' ')):'')+'</div>').join('');
+  }catch{preview.textContent=t('batchSelectError');}
+  if(!batchBusy) submit.textContent=batchSelected.size ? t('batchSubmit',batchSelected.size) : t('btnSubmit');
+}
+function renderBatchConfirmation(){
+  document.getElementById('confirm-detail').innerHTML='<div style="font-weight:700;color:#15803d">'+escapeHtmlText(t('batchComplete',batchConfirmation.length))+'</div>'+
+    batchConfirmation.map(r=>'<div><strong>#'+r.id+'</strong>　'+escapeHtmlText(r.pickupDt.replace('T',' '))+(r.returnDt?' → '+escapeHtmlText(r.returnDt.replace('T',' ')):'')+'</div>').join('');
+}
+async function submitBatchRequest() {
+  if(batchBusy)return;
+  try { batchOccurrences(); } catch {toast(t('batchSelectError'),'error');return;}
+  const payload={
+    requester:document.getElementById('f-requester').value.trim(),
+    passengers:Number(document.getElementById('f-passengers').value),
+    pickupDt:document.getElementById('f-pickup-dt').value,
+    returnDt:document.getElementById('f-return-dt').value,
+    from:document.getElementById('f-from').value.trim(),to:document.getElementById('f-to').value.trim(),
+    notes:document.getElementById('f-notes').value.trim(),days:[...batchSelected].sort()
+  };
+  const signature=JSON.stringify(payload);
+  if(!batchRequestKey || batchRequestKey.signature!==signature)batchRequestKey={signature,id:globalThis.crypto?.randomUUID?.()||('batch-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2))};
+  const submit=document.getElementById('btn-submit');
+  batchBusy=true; submit.disabled=true;submit.textContent=t('btnSubmitting');
+  const disabled=Array.from(document.querySelectorAll('#request-form input,#request-form textarea,#request-form button')).filter(el=>!el.disabled);
+  disabled.forEach(el=>el.disabled=true);
+  try {
+    const res=await fetch('/api/requests/batch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...payload,batchId:batchRequestKey.id})});
+    if(!res.ok)throw Error('batch');
+    const data=await res.json();
+    if(!Array.isArray(data.created)||data.created.length!==payload.days.length)throw Error('batch');
+    state=data.state;batchConfirmation=data.created;
+    document.getElementById('request-form').reset();batchSelected.clear();batchMonth=null;batchRequestKey=null;
+    document.getElementById('batch-request-panel').hidden=true;
+    updatePendingCount();document.getElementById('request-form').closest('.card').style.display='none';
+    document.getElementById('submit-confirm').style.display='block';renderBatchConfirmation();
+  } catch {toast(t('toastSubmitError'),'error');}
+  finally {batchBusy=false;disabled.forEach(el=>el.disabled=false);submit.disabled=false;renderBatchCalendar();}
+}
+
 // ==================== Request Form ====================
 async function submitRequest(e) {
   e.preventDefault();
+  if(document.getElementById('f-batch-mode').checked) return submitBatchRequest();
+  batchConfirmation=[];
   const pickupDt = document.getElementById('f-pickup-dt').value;
   const returnDt = document.getElementById('f-return-dt').value;
 
@@ -2604,7 +2764,7 @@ async function submitRequest(e) {
   if (createdReq) {
     const pickupLabel = formatDt(createdReq.pickupDt);
     const rows = [
-      `<div style="font-size:16px;font-weight:700;color:#15803d;margin-bottom:8px;">${t('confirmId')(createdReq.id)}</div>`,
+      `<div style="font-size:16px;font-weight:700;color:#15803d;margin-bottom:8px;">${t('confirmId',createdReq.id)}</div>`,
       `<div><span style="color:#6b7280;">${t('confirmPickup')}：</span><strong>${pickupLabel}</strong></div>`,
       `<div><span style="color:#6b7280;">${t('confirmFrom')}：</span><strong>${createdReq.from}</strong></div>`,
       `<div><span style="color:#6b7280;">${t('confirmTo')}：</span><strong>${createdReq.to}</strong></div>`,
@@ -2620,6 +2780,7 @@ async function submitRequest(e) {
 }
 
 function startNewRequest() {
+  batchConfirmation=[];
   document.getElementById('submit-confirm').style.display = 'none';
   const formCard = document.getElementById('request-form').closest('.card');
   formCard.style.display = '';
@@ -3429,6 +3590,13 @@ function toast(msg, type = 'success') {
 
 // キーボードで入力してEnterでも追加できるように
 document.addEventListener('DOMContentLoaded', async () => {
+  for (const id of ['f-pickup-dt','f-return-dt']) document.getElementById(id).addEventListener('input',()=>{
+    if(document.getElementById('f-batch-mode').checked && !batchSelected.size && id==='f-pickup-dt'){
+      const day=document.getElementById(id).value.slice(0,10);
+      if(day){batchSelected.add(day);batchMonth=dateMonth(day);}
+    }
+    renderBatchCalendar();
+  });
   await loadConfig();
   await loadState();
   updatePendingCount();

@@ -538,6 +538,51 @@ app.post('/api/requests', async (req, res) => {
   }
 });
 
+
+/** Arbitrary pickup dates, stored once under the existing serialized mutation queue. */
+app.post('/api/requests/batch', async (req,res)=>{
+  const b=req.body||{};
+  const batchId=typeof b.batchId==='string'?b.batchId:'';
+  let occurrences, common;
+  try {
+    if(!/^[a-zA-Z0-9-]{12,100}$/.test(batchId))throw Error('batchId');
+    common={requester:typeof b.requester==='string'?b.requester.trim():'',passengers:b.passengers,
+      from:typeof b.from==='string'?b.from.trim():'',to:typeof b.to==='string'?b.to.trim():'',notes:typeof b.notes==='string'?b.notes.trim():''};
+    if(!common.requester||common.requester.length>200||!Number.isInteger(common.passengers)||common.passengers<1||common.passengers>99||!common.from||common.from.length>1000||!common.to||common.to.length>1000||common.notes.length>2000)throw Error('fields');
+    occurrences=require('./public/batch-dates.js').buildOccurrences(b.pickupDt,b.returnDt,b.days);
+  } catch {return res.status(400).json({error:'Invalid batch request'});}
+  const fingerprint=require('crypto').createHash('sha256').update(JSON.stringify({common,occurrences})).digest('hex');
+  let created=[], data, fresh=false, conflict=false;
+  try {
+    await enqueueMutation(async ()=>{
+      const s=await readState();
+      const existing=s.requests.filter(r=>r.batchId===batchId);
+      if(existing.length){
+        if(existing.length!==occurrences.length||existing.some(r=>r.batchFingerprint!==fingerprint)){conflict=true;return;}
+        created=existing.sort((a,b)=>a.id-b.id);data=s;return;
+      }
+      const createdAt=new Date().toISOString();
+      created=occurrences.map(o=>({id:s.nextId++,...common,...o,status:'申請中',vehicle:'',driver:'',createdAt,scheduleMemo:'',timeChangeHistory:[],batchId,batchFingerprint:fingerprint}));
+      s.requests.unshift(...created);await writeState(s);data=await readState();fresh=true;
+    });
+    if(conflict)return res.status(409).json({error:'Batch already submitted with different contents'});
+    if(fresh&&DISCORD_WEBHOOK_URL)void notifyDiscordBatchRequest(created).catch(err=>console.warn('[Discord webhook]',err.message||err));
+    res.json({ok:true,created,state:data});
+  } catch(e){res.status(500).json({error:'Batch save failed'});}
+});
+async function notifyDiscordBatchRequest(requests){
+  if(!DISCORD_WEBHOOK_URL||!requests.length)return;
+  const first=requests[0], lines=requests.map(r=>'#'+r.id+'  '+r.pickupDt.replace('T',' ')+(r.returnDt?' → '+r.returnDt.replace('T',' '):''));
+  const embed={title:'🚗 新規配車依頼 '+requests.length+'件（一括申請 / Gửi nhiều ngày）',color:0x1e40af,
+    description:lines.join('\n'),fields:[{name:'申請者 / Người yêu cầu',value:clipText(first.requester,200)},
+    {name:'人数 / Số người',value:String(first.passengers),inline:true},
+    {name:'出発地 / Điểm đi',value:clipText(first.from,500),inline:true},
+    {name:'目的地 / Điểm đến',value:clipText(first.to,500),inline:true}],timestamp:new Date().toISOString()};
+  if(first.notes)embed.fields.push({name:'備考 / Ghi chú',value:clipText(first.notes,1000)});
+  const r=await fetch(DISCORD_WEBHOOK_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:FACTORY_LABEL?'配車管理（'+FACTORY_LABEL+'）':'配車管理',embeds:[embed],allowed_mentions:{parse:[]}})});
+  if(!r.ok)throw Error('HTTP '+r.status);
+}
+
 /**
  * 配車担当者による時間変更（迎え・帰着のみ）。
  * 割当・ステータス・その他項目は維持。履歴を残し Discord へ通知する。
